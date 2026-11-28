@@ -472,7 +472,8 @@ static uint32_t adc12_enc_try(ch_info *info, adc12_enc_cb callback) {
   __builtin_unreachable();
 }
 
-static void adc12_enc_drain(adc12_encoder *enc, const adc12_enc_cb callback) {}
+static void adc12_enc_drain(adc12_encoder *enc, uint8_t ch_idx,
+                            const adc12_enc_cb callback) {}
 
 void adc12_enc_segment(adc12_encoder *enc, int ch_idx) {
   if (ch_idx < 0) {
@@ -514,5 +515,5 @@ void adc12_enc_append(adc12_encoder *enc, const uint8_t ch_idx,
 
   // no space to store new value, need to flush
   adc12_enc_segment(enc, ch_idx);
-  adc12_enc_drain(enc, ch_idx);
+  adc12_enc_drain(enc, ch_idx, callback);
 }
