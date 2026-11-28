@@ -11,6 +11,9 @@ static const int RING_MAX_BUFFER_SIZE = (1 << 6) - 1;
 
 static const int RING_IDX_BEGIN_OFFSET = 1;
 
+static const int LOW_6BIT = 0x3F;
+static const int HIGH_2BIT = 0xC0;
+
 void adc12_enc_init(adc12_encoder *enc, const uint8_t ch_num_max_16,
                     uint16_t *mem, const uint16_t bytes_min_ch_mul_10) {
 
@@ -77,8 +80,8 @@ int check_channel(const adc12_encoder *enc, const uint8_t ch_idx) {
 
   uint8_t *idx = enc->idx + ch_idx * 2;
 
-  const int ring_begin = idx[0] & 0x3F;
-  const int ring_end = idx[1] & 0x3F;
+  const int ring_begin = idx[0] & LOW_6BIT;
+  const int ring_end = idx[1] & LOW_6BIT;
 
   const int pending_length = (ring_end + enc->q_len - ring_begin) % enc->q_len;
 
@@ -113,16 +116,16 @@ static ch_info ch_get_info(const adc12_encoder *enc, const uint8_t ch_idx) {
   ret.ring_buffer = enc->ring + ch_idx;
 
   ret.idx = enc->idx + ch_idx * 2;
-  ret.ring_prev = ret.idx[0] & 0x3F;
-  ret.ring_end = ret.idx[1] & 0x3F;
-  ret.pending_length =
-      (ret.ring_end + enc->q_len - ret.ring_prev - RING_IDX_BEGIN_OFFSET) %
-      enc->q_len;
+  ret.ring_prev = ret.idx[0] & LOW_6BIT;
+  ret.ring_end = ret.idx[1] & LOW_6BIT;
+  ret.pending_length = ((ret.ring_end & LOW_6BIT) + enc->q_len -
+                        (ret.ring_prev & LOW_6BIT) - RING_IDX_BEGIN_OFFSET) %
+                       enc->q_len;
   ret.q_len = enc->q_len;
 
   assert(ret.pending_length + RING_IDX_BEGIN_OFFSET < enc->q_len);
   // 0b1100 0000   = 3 * 2^6 = 192
-  ret.value_delta = ((ret.idx[0] & 0xC0) >> 6) | ((ret.idx[1]) >> 4);
+  ret.value_delta = ((ret.idx[0] & HIGH_2BIT) >> 6) | ((ret.idx[1]) >> 4);
 
   return ret;
 }
@@ -169,6 +172,11 @@ static uint16_t ch_get_pending(ch_info *info, int8_t idx) {
 
   return info->ring_buffer[(info->ring_prev + idx + RING_IDX_BEGIN_OFFSET) %
                            info->q_len];
+}
+
+static uint8_t ch_avail(ch_info *info) {
+  assert(info->q_len - info->pending_length - RING_IDX_BEGIN_OFFSET >= 0);
+  return info->q_len - info->pending_length - RING_IDX_BEGIN_OFFSET;
 }
 
 static enum VALUE_DELTA delta_of_head(ch_info *info) {
@@ -466,23 +474,45 @@ static uint32_t adc12_enc_try(ch_info *info, adc12_enc_cb callback) {
 
 static void adc12_enc_drain(adc12_encoder *enc, const adc12_enc_cb callback) {}
 
+void adc12_enc_segment(adc12_encoder *enc, int ch_idx) {
+  if (ch_idx < 0) {
+    // regular restart
+  }
+  // that ch is full
+}
+
 void adc12_enc_append(adc12_encoder *enc, const uint8_t ch_idx,
                       const uint16_t value, const adc12_enc_cb callback) {
 
+  ch_info new_value_info = ch_get_info(enc, ch_idx);
   if (enc->next_ch == ch_idx) {
 
-    if (ch_idx == 0) {
-      // check if we reached limit
-    }
-
-    ch_info new_value_info = ch_get_info(enc, ch_idx);
+    int last_sent = enc->sent;
     int res = interlaced_ch_process(enc, &new_value_info, value, callback);
     while (res != 0) {
+      enc->sent += res;
       enc->next_ch = (enc->next_ch + 1) % enc->ch_num;
+
+      if ((enc->next_ch == 0) && (enc->sent < last_sent)) {
+        adc12_enc_segment(enc, -1);
+        last_sent = enc->sent;
+      }
+
       ch_info info = ch_get_info(enc, enc->next_ch);
       res = adc12_enc_try(&info, callback);
     }
+
+    return;
   }
 
-  adc12_enc_drain(enc, callback);
+  // not the next expected channel
+
+  if (ch_avail(&new_value_info) > 0) {
+    ch_info_push(&new_value_info, value);
+    return;
+  }
+
+  // no space to store new value, need to flush
+  adc12_enc_segment(enc, ch_idx);
+  adc12_enc_drain(enc, ch_idx);
 }

@@ -20,9 +20,7 @@ typedef struct {
 void adc12_enc_init(adc12_encoder *enc, const uint8_t ch_num_max_16,
                     uint16_t *mem, const uint16_t bytes_min_ch_mul_10);
 
-void adc12_enc_segment(adc12_encoder *enc);
-
-typedef void (*adc12_enc_cb)(uint8_t const *, const uint16_t);
+typedef void (*adc12_enc_cb)(uint8_t const *, const uint16_t, void *user_data);
 
 void adc12_enc_append(adc12_encoder *enc, const uint8_t ch_idx,
                       const uint16_t value, const adc12_enc_cb callback);
